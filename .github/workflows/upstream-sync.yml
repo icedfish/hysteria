@@ -80,14 +80,38 @@ jobs:
           (cd core && go build ./...) && (cd app && go build ./...)
           echo "rc=$?" >> "$GITHUB_OUTPUT"
 
-      - name: Push + tag + trigger image (clean & builds)
+      - name: Push + tag + release + trigger image (clean & builds)
         if: steps.gate.outputs.do == 'yes' && steps.merge.outputs.result == 'clean' && steps.build.outputs.rc == '0'
         run: |
+          set -e
+          UPSTREAM_TAG="${{ steps.pick.outputs.upstream_tag }}"
+          OUR_TAG="${{ steps.pick.outputs.our_tag }}"
+          VER="${OUR_TAG#bbr2-}"                       # vX.Y.Z（与上游版本号一致）
           git push origin bbr2
-          git tag "${{ steps.pick.outputs.our_tag }}"
-          git push origin "${{ steps.pick.outputs.our_tag }}"
-          gh workflow run bbr2-image.yml --ref "${{ steps.pick.outputs.our_tag }}"
-          echo "已同步并触发镜像构建：${{ steps.pick.outputs.our_tag }}"
+          git tag "$OUR_TAG"
+          git push origin "$OUR_TAG"
+          gh workflow run bbr2-image.yml --ref "$OUR_TAG"
+          # 同步上游该 tag 的 release notes（取不到则占位）
+          UPNOTES=$(gh release view "$UPSTREAM_TAG" --repo apernet/hysteria --json body --jq .body 2>/dev/null || true)
+          [ -z "$UPNOTES" ] && UPNOTES="_（上游该 tag 无 release notes）_"
+          {
+            echo "> 本 Release 基于上游 [apernet/hysteria \`$UPSTREAM_TAG\`](https://github.com/apernet/hysteria/releases/tag/$UPSTREAM_TAG)，叠加 BBRv2 拥塞控制（\`congestion.type: bbr2\`）。"
+            echo ">"
+            echo "> 多架构镜像：\`ghcr.io/icedfish/hysteria-bbr2:$VER\`（同 \`:latest\`，amd64+arm64）。"
+            echo ">"
+            echo "> fork 改动详见 README 顶部与 \`core/internal/congestion/bbr2/NOTICE.md\`。"
+            echo ""
+            echo "---"
+            echo ""
+            echo "## 上游 $UPSTREAM_TAG 原始 Release Notes"
+            echo ""
+            echo "$UPNOTES"
+          } > "$RUNNER_TEMP/relnotes.md"
+          gh release create "$OUR_TAG" \
+            --repo "${{ github.repository }}" \
+            --title "$OUR_TAG（基于上游 $UPSTREAM_TAG + BBRv2）" \
+            --notes-file "$RUNNER_TEMP/relnotes.md"
+          echo "已同步、建 GitHub Release、触发镜像构建：$OUR_TAG"
 
       - name: Open issue for manual intervention
         if: steps.gate.outputs.do == 'yes' && (steps.merge.outputs.result == 'conflict' || (steps.merge.outputs.result == 'clean' && steps.build.outputs.rc != '0'))
