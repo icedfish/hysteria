@@ -1,3 +1,30 @@
+> # ⚠️ Fork 说明 / Fork Notice
+>
+> 这是 [apernet/hysteria](https://github.com/apernet/hysteria) 的一个**定制 fork**，
+> 仅为给外层 QUIC 载体增加一种拥塞控制（CC）算法。除此之外与上游一致。
+>
+> **改了什么**：新增 **BBRv2** 拥塞控制类型，可通过配置 `congestion.type: bbr2` 启用。
+> - 动机：上游内置的 BBR（BBR1.5 变种）在 >2% 随机丢包时会狠退避（实测仅 Brutal 的 7–10%），
+>   而 Brutal 又对竞争流不公平、需手动标定带宽。**BBRv2 居中**——既抗随机丢包、又仍响应真实拥塞，
+>   适合跨境高丢包链路。
+> - 实现：移植自 [SagerNet/sing-quic](https://github.com/SagerNet/sing-quic) 的 `congestion_bbr2`
+>   包（算法原始出处 [cloudflare/quiche](https://github.com/cloudflare/quiche)），落在
+>   `core/internal/congestion/bbr2/`，并在配置链路放行 `bbr2` 取值。详见该目录的 `NOTICE.md`。
+>
+> **许可证变化（重要）**：上游 hysteria 为 MIT；本 fork 因整合了 GPLv3 的 BBRv2 代码，
+> 作为合并作品**整体按 GPLv3 分发**（MIT→GPL 方向的并入是允许的）。分发本 fork 的二进制 / 镜像
+> 须保持源码可得并保留相应许可证声明。
+>
+> ---
+>
+> *This is a customized fork of [apernet/hysteria](https://github.com/apernet/hysteria) that adds a
+> **BBRv2** congestion control option (`congestion.type: bbr2`), ported from
+> [SagerNet/sing-quic](https://github.com/SagerNet/sing-quic) (algorithm originally from
+> [cloudflare/quiche](https://github.com/cloudflare/quiche)). Because it integrates GPLv3 code, this
+> fork as a combined work is distributed under **GPLv3**. Everything else is unchanged from upstream.*
+>
+> ---
+
 # ![Hysteria 2](logo.svg)
 
 [![License][1]][2] [![Release][3]][4] [![Telegram][5]][6] [![Discussions][7]][8]
