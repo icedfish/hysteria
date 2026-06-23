@@ -1,0 +1,135 @@
+# 构建带 BBRv2 的 hysteria 多架构镜像，推到 GHCR（ghcr.io/icedfish/hysteria-bbr2）。
+# 范式对齐 icedfish 既有 DockerBuilder CI：native runner 矩阵各自原生编译（免 QEMU）→ push-by-digest
+# → merge 合并 manifest list。用 workflow 自带 GITHUB_TOKEN 推 GHCR，无需任何手配 secret。
+#
+# 触发：
+#   - push 到 bbr2 分支（日常改动）
+#   - push 形如 bbr2-v* 的 tag（上游同步后打的版本 tag，见 upstream-sync.yml）→ 镜像额外打该版本号
+#   - 手动 dispatch
+name: bbr2-image
+
+env:
+  IMAGE_NAME: ghcr.io/icedfish/hysteria-bbr2
+
+on:
+  push:
+    branches: [bbr2]
+    tags: ['bbr2-v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare platform pair
+        run: |
+          platform=${{ matrix.platform }}
+          echo "PLATFORM_PAIR=${platform//\//-}" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            GOPROXY=https://proxy.golang.org,direct
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        run: |
+          mkdir -p ${{ runner.temp }}/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v6
+        with:
+          name: digests-${{ env.PLATFORM_PAIR }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    runs-on: ubuntu-latest
+    needs: [build]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Get Current Date
+        id: date
+        run: echo "today=$(TZ='Asia/Shanghai' date +'%Y%m%d')" >> "$GITHUB_OUTPUT"
+
+      - name: Derive version tag (from bbr2-v* git tag, if any)
+        id: ver
+        run: |
+          ref="${{ github.ref }}"
+          if [[ "$ref" == refs/tags/bbr2-v* ]]; then
+            # bbr2-v2.9.3 → v2.9.3，使镜像版本号与上游一致
+            echo "version=${ref#refs/tags/bbr2-}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download digests
+        uses: actions/download-artifact@v7
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create manifest list and push
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          if [ -n "$VER" ]; then
+            # 上游版本同步：打 :vX.Y.Z + :latest（与上游版本号一致）
+            TAGS="-t ${{ env.IMAGE_NAME }}:${VER} -t ${{ env.IMAGE_NAME }}:latest"
+          else
+            # 日常分支构建：打 :latest + :日期
+            TAGS="-t ${{ env.IMAGE_NAME }}:${{ steps.date.outputs.today }} -t ${{ env.IMAGE_NAME }}:latest"
+          fi
+          # shellcheck disable=SC2046,SC2086
+          docker buildx imagetools create $TAGS \
+            $(printf '${{ env.IMAGE_NAME }}@sha256:%s ' *)
+
+      - name: Inspect image
+        run: docker buildx imagetools inspect ${{ env.IMAGE_NAME }}:latest

@@ -1,0 +1,117 @@
+# 定时把上游 apernet/hysteria 的最新发布 tag（app/v*）同步进 bbr2 分支。
+# 干净 merge + 编译通过 → 推 bbr2 + 打 bbr2-vX.Y.Z tag → dispatch 多架构镜像构建（镜像打 :vX.Y.Z + :latest）。
+# 冲突 / 编译失败 → 不推任何东西，开一个 GitHub issue 通知人工介入。
+name: upstream-sync
+
+on:
+  schedule:
+    - cron: '17 3 * * *'   # 每天 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 推 bbr2 分支 + tag
+  issues: write     # 冲突时开 issue
+  actions: write    # dispatch 镜像构建
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout bbr2 (full history + tags)
+        uses: actions/checkout@v5
+        with:
+          ref: bbr2
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+
+      - name: Configure git + upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/apernet/hysteria.git
+          git fetch upstream --tags --quiet
+
+      - name: Pick latest upstream tag
+        id: pick
+        run: |
+          latest=$(git tag -l 'app/v*.*.*' | sort -V | tail -1)
+          if [ -z "$latest" ]; then echo "没有匹配的上游 tag"; exit 1; fi
+          ver="${latest#app/}"                       # v2.9.3
+          echo "upstream_tag=$latest" >> "$GITHUB_OUTPUT"
+          echo "our_tag=bbr2-$ver"   >> "$GITHUB_OUTPUT"
+          echo "已选上游 tag: $latest → 我方 tag: bbr2-$ver"
+
+      - name: Skip if already synced
+        id: gate
+        run: |
+          if git rev-parse -q --verify "refs/tags/${{ steps.pick.outputs.our_tag }}" >/dev/null; then
+            echo "do=no" >> "$GITHUB_OUTPUT"; echo "已存在 ${{ steps.pick.outputs.our_tag }}，跳过"
+          else
+            echo "do=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream tag
+        if: steps.gate.outputs.do == 'yes'
+        id: merge
+        run: |
+          set +e
+          git merge --no-edit "${{ steps.pick.outputs.upstream_tag }}"
+          if [ $? -ne 0 ]; then
+            git merge --abort
+            echo "result=conflict" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build check
+        if: steps.gate.outputs.do == 'yes' && steps.merge.outputs.result == 'clean'
+        id: build
+        run: |
+          set +e
+          (cd core && go build ./...) && (cd app && go build ./...)
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Push + tag + trigger image (clean & builds)
+        if: steps.gate.outputs.do == 'yes' && steps.merge.outputs.result == 'clean' && steps.build.outputs.rc == '0'
+        run: |
+          git push origin bbr2
+          git tag "${{ steps.pick.outputs.our_tag }}"
+          git push origin "${{ steps.pick.outputs.our_tag }}"
+          gh workflow run bbr2-image.yml --ref "${{ steps.pick.outputs.our_tag }}"
+          echo "已同步并触发镜像构建：${{ steps.pick.outputs.our_tag }}"
+
+      - name: Open issue for manual intervention
+        if: steps.gate.outputs.do == 'yes' && (steps.merge.outputs.result == 'conflict' || (steps.merge.outputs.result == 'clean' && steps.build.outputs.rc != '0'))
+        run: |
+          if [ "${{ steps.merge.outputs.result }}" = "conflict" ]; then
+            reason="merge 出现冲突"
+          else
+            reason="merge 干净但编译失败（上游可能改了 congestion 接口，需手动适配 bbr2）"
+          fi
+          {
+            echo "自动同步上游 tag \`${{ steps.pick.outputs.upstream_tag }}\` 到 \`bbr2\` 失败：**$reason**。已回滚，未推送任何改动。"
+            echo ""
+            echo "本地手动处理："
+            echo '```bash'
+            echo "git fetch upstream --tags"
+            echo "git checkout bbr2"
+            echo "git merge ${{ steps.pick.outputs.upstream_tag }}"
+            echo "# 解决冲突 / 适配 bbr2 接线，确认 (cd core && go build ./...) && (cd app && go build ./...) 通过"
+            echo "git push origin bbr2"
+            echo "git tag ${{ steps.pick.outputs.our_tag }} && git push origin ${{ steps.pick.outputs.our_tag }}"
+            echo '```'
+            echo ""
+            echo "打上 \`${{ steps.pick.outputs.our_tag }}\` tag 后，bbr2-image 工作流会自动构建多架构镜像。"
+          } > /tmp/issue.md
+          gh issue create \
+            --title "上游同步需介入：${{ steps.pick.outputs.upstream_tag }}（$reason）" \
+            --body-file /tmp/issue.md
