@@ -461,7 +461,7 @@ func (c *clientConfig) fillCongestionConfig(hyConfig *client.Config) error {
 		return configError{Field: "congestion.type", Err: err}
 	}
 	hyConfig.CongestionConfig.Type = normalizedType
-	if normalizedType == congestionTypeBBR {
+	if normalizedType == congestionTypeBBR || normalizedType == congestionTypeBBR2 {
 		normalizedProfile, err := normalizeBBRProfile(c.Congestion.BBRProfile)
 		if err != nil {
 			return configError{Field: "congestion.bbrProfile", Err: err}

@@ -84,7 +84,7 @@ func (c *Config) fill() error {
 	if err != nil {
 		return errors.ConfigError{Field: "CongestionConfig.Type", Reason: err.Error()}
 	}
-	if c.CongestionConfig.Type == congestion.TypeBBR {
+	if c.CongestionConfig.Type == congestion.TypeBBR || c.CongestionConfig.Type == congestion.TypeBBR2 {
 		c.CongestionConfig.BBRProfile, err = congestion.NormalizeBBRProfile(c.CongestionConfig.BBRProfile)
 		if err != nil {
 			return errors.ConfigError{Field: "CongestionConfig.BBRProfile", Reason: err.Error()}

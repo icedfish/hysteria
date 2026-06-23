@@ -7,6 +7,7 @@ import (
 
 const (
 	congestionTypeBBR  = "bbr"
+	congestionTypeBBR2 = "bbr2"
 	congestionTypeReno = "reno"
 )
 
@@ -14,6 +15,8 @@ func normalizeCongestionType(congestionType string) (string, error) {
 	switch normalized := strings.ToLower(congestionType); normalized {
 	case "", congestionTypeBBR:
 		return congestionTypeBBR, nil
+	case congestionTypeBBR2:
+		return congestionTypeBBR2, nil
 	case congestionTypeReno:
 		return congestionTypeReno, nil
 	default:
