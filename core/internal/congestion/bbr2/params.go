@@ -3,7 +3,21 @@
 
 package bbr2
 
-import "time"
+import (
+	"os"
+	"strconv"
+	"time"
+)
+
+// envFloat 读环境变量里的 float，缺省/非法时回退 def。仅供丢包阈值等实验性调参用。
+func envFloat(key string, def float64) float64 {
+	if v := os.Getenv(key); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return f
+		}
+	}
+	return def
+}
 
 // BwLoMode determines how bandwidth_lo is reduced when losses occur.
 type BwLoMode int
@@ -116,7 +130,9 @@ func DefaultParams() *Params {
 		// General
 		InitialMaxAckHeightFilterWindow: 10,
 		InflightHiHeadroom:              0.15,
-		LossThreshold:                   0.015,
+		// 实验性：HYSTERIA_BBR2_LOSS_THRESH 抬高随机丢包容忍阈值（默认 1.5%）。
+		// >该阈值的丢包 BBR2 才当拥塞退避；随机丢包链路上 1.5% 过敏，故开放调参对比。
+		LossThreshold:                   envFloat("HYSTERIA_BBR2_LOSS_THRESH", 0.015),
 		Beta:                            0.3,
 
 		// Experimental flags

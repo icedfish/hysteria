@@ -5,12 +5,23 @@
 package bbr2
 
 import (
+	"fmt"
 	"math"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/apernet/quic-go/congestion"
 	"github.com/apernet/quic-go/monotime"
 )
+
+// debugEnv 打开后，bbr2 会在每个拥塞事件末尾向 stderr 低频打印内部状态
+// （minRtt/cwnd/带宽/pacing/inflight/mode），用于在真实 hysteria 二进制 + docker
+// 嵌套管道里定位「仿真测不出」的卡死。限频见 debugLogInterval。
+const debugEnv = "HYSTERIA_BBR2_DEBUG"
+
+// debugLogInterval 是两条调试日志之间的最小间隔，避免高频 ACK 把日志刷爆。
+const debugLogInterval = 100 * time.Millisecond
 
 const (
 	// Maximum number of mode changes allowed per congestion event.
@@ -74,6 +85,11 @@ type BBR2Sender struct {
 
 	// Pacer for pacing packet sends
 	pacer *pacer
+
+	// debug 打开后在拥塞事件末尾低频打印内部状态（见 debugEnv）。
+	debug bool
+	// lastDebugLog 记录上次打印时刻，用于限频。
+	lastDebugLog monotime.Time
 }
 
 // Compile-time check that BBR2Sender implements CongestionControlEx.
@@ -123,12 +139,43 @@ func NewBBR2Sender(
 		clock:       clock,
 	}
 
+	s.debug, _ = strconv.ParseBool(os.Getenv(debugEnv))
+
 	// Initialize pacer with a callback to get the current pacing rate
 	s.pacer = newPacer(func() Bandwidth {
 		return s.pacingRate
 	}, maxDatagramSize)
 
 	return s
+}
+
+// debugLog 在 debug 打开且距上次打印超过 debugLogInterval 时，向 stderr 输出一行
+// bbr2 内部状态快照。priorInFlight/bytesAcked 来自当前拥塞事件。
+func (s *BBR2Sender) debugLog(now monotime.Time, priorInFlight, bytesAcked congestion.ByteCount, nAcked, nLost int) {
+	if !s.debug {
+		return
+	}
+	if !s.lastDebugLog.IsZero() && now.Sub(s.lastDebugLog) < debugLogInterval {
+		return
+	}
+	s.lastDebugLog = now
+
+	pkt := func(b congestion.ByteCount) int64 {
+		if s.maxDatagramSize == 0 {
+			return 0
+		}
+		return int64(b) / int64(s.maxDatagramSize)
+	}
+	mbps := func(b Bandwidth) float64 {
+		return float64(b) / 1e6
+	}
+	fmt.Fprintf(os.Stderr,
+		"[BBR2] rt=%d mode=%v minRtt=%v cwnd=%d(%dpkt) bw=%.2fMbps pacing=%.2fMbps inflight=%d(%dpkt) acked=%d nack=%d nlost=%d fullBw=%v\n",
+		s.model.RoundTripCount(), s.mode, s.model.MinRtt(),
+		s.cwnd, pkt(s.cwnd),
+		mbps(s.model.BandwidthEstimate()), mbps(s.pacingRate),
+		priorInFlight, pkt(priorInFlight),
+		bytesAcked, nAcked, nLost, s.model.FullBandwidthReached())
 }
 
 // initialPacingRate calculates the initial pacing rate.
@@ -261,6 +308,8 @@ func (s *BBR2Sender) OnCongestionEventEx(
 	if congestionEvent.BytesInFlight == 0 && s.params.AvoidUnnecessaryProbeRtt {
 		s.onEnterQuiescence(eventTime)
 	}
+
+	s.debugLog(eventTime, priorInFlight, congestionEvent.BytesAcked, len(ackedPackets), len(lostPackets))
 }
 
 // handleModeOnCongestionEvent handles mode-specific congestion event processing.
