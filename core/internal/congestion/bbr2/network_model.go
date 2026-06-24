@@ -34,18 +34,30 @@ func (r *roundTripCounter) onPacketsAcked(lastAckedPacket congestion.PacketNumbe
 		return false
 	}
 	r.roundTripCount++
-	r.endOfRoundTrip = &r.lastSentPacket
+	// 必须快照「轮次开始时的 lastSentPacket」，而非取字段地址 &r.lastSentPacket——
+	// 后者会让 endOfRoundTrip 成为 lastSentPacket 的别名、随后续发包一起前移，
+	// 使 lastAckedPacket<=*endOfRoundTrip 恒真、轮次永不推进，BBR2 困死 STARTUP。
+	snapshot := r.lastSentPacket
+	r.endOfRoundTrip = &snapshot
 	return true
 }
 
 func (r *roundTripCounter) restartRound() {
-	r.endOfRoundTrip = &r.lastSentPacket
+	snapshot := r.lastSentPacket
+	r.endOfRoundTrip = &snapshot
 }
 
 // minRttFilter tracks the minimum RTT over time.
 type minRttFilter struct {
 	minRtt          time.Duration
 	minRttTimestamp monotime.Time
+	// sampled 标记是否已收到过真实 RTT 样本。
+	// minRtt 初始值只是一个先验估计(NewBBR2Sender 里硬编码 100ms)。在高于该估计的真实链路
+	// (如 180ms)上，纯「只下调」的 min 滤波器会把 minRtt 永久钉死在错误的 100ms,
+	// 使 BDP=bw×minRtt 偏小、STARTUP 的 targetCwnd≈cwnd、cwnd 增长门控始终关闭 → STARTUP 卡死。
+	// 内置 BBR(bbr 包)从 minRtt==0 起步、用「第一笔真实样本」建立 minRtt 来规避此问题。
+	// 这里对齐该行为:第一笔真实样本无条件采纳(force),之后才转入只下调。
+	sampled bool
 }
 
 func (f *minRttFilter) get() time.Duration {
@@ -57,15 +69,17 @@ func (f *minRttFilter) getTimestamp() monotime.Time {
 }
 
 func (f *minRttFilter) update(sampleRtt time.Duration, now monotime.Time) {
-	if sampleRtt < f.minRtt {
+	if !f.sampled || sampleRtt < f.minRtt {
 		f.minRtt = sampleRtt
 		f.minRttTimestamp = now
+		f.sampled = true
 	}
 }
 
 func (f *minRttFilter) forceUpdate(sampleRtt time.Duration, now monotime.Time) {
 	f.minRtt = sampleRtt
 	f.minRttTimestamp = now
+	f.sampled = true
 }
 
 // maxBandwidthFilter tracks max bandwidth using a 2-element array.
