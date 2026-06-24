@@ -90,7 +90,6 @@ jobs:
           git push origin bbr2
           git tag "$OUR_TAG"
           git push origin "$OUR_TAG"
-          gh workflow run bbr2-image.yml --ref "$OUR_TAG"
           # 同步上游该 tag 的 release notes（取不到则占位）
           UPNOTES=$(gh release view "$UPSTREAM_TAG" --repo apernet/hysteria --json body --jq .body 2>/dev/null || true)
           [ -z "$UPNOTES" ] && UPNOTES="_（上游该 tag 无 release notes）_"
@@ -111,6 +110,8 @@ jobs:
             --repo "${{ github.repository }}" \
             --title "$OUR_TAG（基于上游 $UPSTREAM_TAG + BBRv2）" \
             --notes-file "$RUNNER_TEMP/relnotes.md"
+          # 触发多架构镜像构建（MUST 带 --repo，否则 gh 会从 upstream 远程误选 apernet 仓库）
+          gh workflow run bbr2-image.yml --repo "${{ github.repository }}" --ref "$OUR_TAG"
           echo "已同步、建 GitHub Release、触发镜像构建：$OUR_TAG"
 
       - name: Open issue for manual intervention
