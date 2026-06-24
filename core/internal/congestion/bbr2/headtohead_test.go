@@ -17,10 +17,14 @@ import (
 // 高 RTT(180ms)、0 丢包链路上的 STARTUP ramp。内置 bbr 是"同环境能跑"的参照物:
 // 它从 minRtt==0 起步、用第一笔真实样本建立 minRtt,所以 STARTUP 正常翻倍。
 //
-// 修复前 bbr2 在此仿真里卡死(6s 仅 ~16Mbps,docker 实测 30s 仅 1.16Mbps):
-// 根因是 minRtt 被硬编码初值 100ms 钉死(链路真实 180ms,只下调的滤波器无法上修),
-// 使 targetCwnd=2×bw×minRtt 偏小、cwnd 增长门控 `cwnd<targetCwnd` 始终关闭。
-// 修复后(minRttFilter 采纳第一笔真实样本) bbr2 与内置 bbr 一样 ~1.8s 打满 50Mbps。
+// 本仿真守护的是「minRtt 首样本采纳」这一项修复:NewBBR2Sender 硬编码初始 minRtt=100ms,
+// 纯「只下调」滤波器在真实 RTT(180ms)>100ms 时不会采纳更大的真实值,使 targetCwnd=2×bw×minRtt
+// 偏小、cwnd 增长门控 `cwnd<targetCwnd` 关闭、STARTUP ramp 受阻;加 sampled 标志采纳第一笔真实
+// 样本后,bbr2 与内置 bbr 一样 ~1.8s 打满 50Mbps。
+//
+// ⚠️ 勿与 docker 现象混为一谈:docker 测试台曾见 bbr2 ~1.14Mbps,那是【另一个独立原因】——
+// 测试台 EARLY_NETEM=0 让载体握手在无延迟回环上完成、采到假低 minRtt(147µs)污染启动窗口,
+// 与此处的 100ms 硬编码无关,也不是本仿真能复现的。docker 行为一律见 Toolkit design.md §6.2/§6.3。
 
 // ccUnderTest 是 bbr2 与内置 bbr 共有的最小接口,用于同一驱动下对比 ramp。
 type ccUnderTest interface {

@@ -132,8 +132,8 @@ func DefaultParams() *Params {
 		InflightHiHeadroom:              0.15,
 		// 实验性：HYSTERIA_BBR2_LOSS_THRESH 抬高随机丢包容忍阈值（默认 1.5%）。
 		// >该阈值的丢包 BBR2 才当拥塞退避；随机丢包链路上 1.5% 过敏，故开放调参对比。
-		LossThreshold:                   envFloat("HYSTERIA_BBR2_LOSS_THRESH", 0.015),
-		Beta:                            0.3,
+		LossThreshold: envFloat("HYSTERIA_BBR2_LOSS_THRESH", 0.015),
+		Beta:          0.3,
 
 		// Experimental flags
 		AddAckHeightToQueueingThreshold:             false,

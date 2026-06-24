@@ -49,9 +49,9 @@ func driveStartup(t *testing.T, rounds int, rtt time.Duration, bottleneckBps uin
 	nsPerByte := float64(time.Second) / float64(bottleneckBps)
 
 	type inflightPkt struct {
-		pn       congestion.PacketNumber
-		size     congestion.ByteCount
-		ackAt    monotime.Time
+		pn    congestion.PacketNumber
+		size  congestion.ByteCount
+		ackAt monotime.Time
 	}
 	var inflight []inflightPkt
 
